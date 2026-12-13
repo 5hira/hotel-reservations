@@ -7,19 +7,21 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import edu.estu.bim2005.exceptions.StorageException;
 import edu.estu.bim2005.exceptions.ValidationException;
 
-
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -34,6 +36,7 @@ public class FileRepository<T> implements Repository<T, Integer> {
 
     private final Map<Integer, T> store = new ConcurrentHashMap<>();
     private final AtomicInteger idSequence = new AtomicInteger(0);
+    private final AtomicBoolean dirty = new AtomicBoolean(false);
 
     public FileRepository(
             Path filePath, Class<T> entityClass,
@@ -68,8 +71,9 @@ public class FileRepository<T> implements Repository<T, Integer> {
                 if (loaded != null) {
                     for (T entity : loaded) {
                         Integer id = idExtractor.apply(entity);
-                        if (id != null || id <= 0) {
-                            throw new StorageException("ID is null or empty - " + filePath);
+                        if (id == null || id <= 0) {
+                            throw new StorageException("Invalid record in " + filePath
+                                    + ": every stored record needs a positive id.");
                         }
                         store.put(id, entity);
                         if (id > maxId)
@@ -83,22 +87,53 @@ public class FileRepository<T> implements Repository<T, Integer> {
         }
     }
 
+    /** Writes all records to a temp file, then atomically moves it over the real file. */
     public synchronized void flush() {
+        Path temp = null;
         try {
-            if (filePath.getParent() != null) {
-                Files.createDirectories(filePath.getParent());
+            Path directory = filePath.toAbsolutePath().getParent();
+            Files.createDirectories(directory);
+            temp = Files.createTempFile(directory, filePath.getFileName() + "-", ".tmp");
+
+            try (BufferedWriter writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
+                objectMapper.writeValue(writer, findAll());
             }
-            List<T> snapshot = findAll();
-            try (BufferedWriter writer = Files.newBufferedWriter(filePath, StandardCharsets.UTF_8)) {
-                objectMapper.writeValue(writer, snapshot);
+
+            try {
+                Files.move(temp, filePath, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temp, filePath,
+                        StandardCopyOption.REPLACE_EXISTING);
             }
+            temp = null; // moved successfully, nothing to clean up
         } catch (IOException e) {
             throw new StorageException("Failed to write records to " + filePath, e);
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                    // the original data file is untouched, so nothing more to do
+                }
+            }
+        }
+    }
+
+    /** Writes the file only if something changed since the last successful write. */
+    public synchronized void flushIfDirty() {
+        if (dirty.compareAndSet(true, false)) {
+            try {
+                flush();
+            } catch (StorageException e) {
+                dirty.set(true); // keep the change pending so the next cycle retries
+                throw e;
+            }
         }
     }
 
     @Override
-    public synchronized T save(T entity) {
+    public T save(T entity) {
         if (entity == null)
             throw new ValidationException("Cannot save a null record.");
 
@@ -117,17 +152,8 @@ public class FileRepository<T> implements Repository<T, Integer> {
             idSequence.accumulateAndGet(finalId, Math::max);
         }
 
-        T previous = store.put(finalId, toStore);
-        try {
-            flush();
-        } catch (StorageException e) {
-            if (previous == null) {
-                store.remove(finalId);
-            } else {
-                store.put(finalId, previous);
-            }
-            throw e;
-        }
+        store.put(finalId, toStore);
+        dirty.set(true);
         return toStore;
     }
 
@@ -150,21 +176,15 @@ public class FileRepository<T> implements Repository<T, Integer> {
     }
 
     @Override
-    public synchronized boolean deleteById(Integer id) {
+    public boolean deleteById(Integer id) {
         if (id == null) {
             return false;
         }
-        T removed = store.remove(id);
-        if (removed == null) {
-            return false;
+        boolean removed = store.remove(id) != null;
+        if (removed) {
+            dirty.set(true);
         }
-        try {
-            flush();
-        } catch (StorageException e) {
-            store.put(id, removed);
-            throw e;
-        }
-        return true;
+        return removed;
     }
 
     @Override
