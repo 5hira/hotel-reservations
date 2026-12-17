@@ -22,7 +22,6 @@ public class HotelServiceImpl implements HotelService {
     private final HashMap<Integer, Room> rooms = new HashMap<>();
     private final HashMap<Integer, Guest> guests = new HashMap<>();
     private final HashMap<Integer, Reservation> reservations = new HashMap<>();
-
     private int nextReservationId = 1;
     
     @Override
@@ -32,7 +31,7 @@ public class HotelServiceImpl implements HotelService {
         } 
         
         if(rooms.containsKey(room.id())){
-            throw new BusinessRuleException("Room alredy existwith id: " + room.id() );
+            throw new BusinessRuleException("Room alredy exist with id: " + room.id() );
         }
         
         rooms.put(room.id(), room);
@@ -45,7 +44,7 @@ public class HotelServiceImpl implements HotelService {
             throw new BusinessRuleException("Room not found: " + roomId);
         }
         for (Reservation r : reservations.values()) {
-            if(r.roomId() == roomId && r.status() == ReservationStatus.CONFIRMED){
+            if(r.roomId() == roomId && r.status() == ReservationStatus.CONFIRMED || r.status() == ReservationStatus.CHECKED_IN){
                 throw new BusinessRuleException("Cannot delete room with active reservations.");    
             }
         }
@@ -92,8 +91,8 @@ public class HotelServiceImpl implements HotelService {
             throw new BusinessRuleException("Guest not found: " + guestId);
         }
         for (Reservation r : reservations.values()) {
-            if(r.guestId() == guestId && r.status() == ReservationStatus.CONFIRMED){
-                throw new BusinessRuleException("Cannot delete guest with active reservaitons.");
+            if(r.guestId() == guestId && r.status() == ReservationStatus.CONFIRMED || r.status() == ReservationStatus.CHECKED_IN){
+                throw new BusinessRuleException("Cannot delete guest with active reservations.");
             }
         }
         guests.remove(guestId);
@@ -200,7 +199,7 @@ public class HotelServiceImpl implements HotelService {
         if(existing == null){
             throw new BusinessRuleException("There is no such reservation ID");
         }
-        if(existing.status() == ReservationStatus.CONFIRMED){
+        if(existing.status() != ReservationStatus.CONFIRMED){
             throw new BusinessRuleException("Only CONFIRMED reservations can be cancelled."); 
         }
         Reservation cancelled = new Reservation(
