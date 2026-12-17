@@ -1,24 +1,26 @@
 # Hotel Reservation & Reporting System
 
-A Java-based command-line hotel management application built with **Java 25** and **Maven**. It supports room and guest management, booking with date-overlap validation, check-in/check-out flows, stream-based reporting, CSV export, and pluggable persistence (`file` and `db`).
+A Java command-line hotel reservation and management application built with **Java 25** and **Maven**. It supports room and guest management, booking with date-overlap and maintenance validation, check-in/check-out/cancel workflows, Stream-based reporting, atomic CSV export, and pluggable persistence (`file` JSON and `db` H2 JDBC).
 
 ---
 
 ## Features
 
-- **Room & Guest Management:** Add, update, list, filter, and safely delete rooms and guests with delete-protection guards.
+- **Room & Guest Management:** Add, list, filter available rooms, and safely delete rooms/guests with active-reservation guards (`CONFIRMED` and `CHECKED_IN`).
 - **Reservation & Business Rules:**
   - Strict `[checkIn, checkOut)` date-overlap prevention.
-  - Capacity and maintenance validation.
+  - Room capacity and maintenance flag enforcement.
   - Integer-cents pricing (`totalPriceCents`) to avoid floating-point rounding errors.
   - Full lifecycle management: `CONFIRMED`, `CHECKED_IN`, `CHECKED_OUT`, `CANCELLED`.
 - **Stream-Based Reports & Export:**
   - `revenueByRoomType()` — Total revenue grouped by `RoomType` (excluding cancelled reservations).
   - `topGuestsTop5()` — Top 5 guests ranked by total spending.
-  - `occupancyToday()` — Daily occupancy ratio calculated dynamically using `Supplier<LocalDate>`.
-  - `CVSexport(Path)` — Atomic CSV export using `Locale.ROOT` and `ATOMIC_MOVE`.
-- **CLI & Custom Annotations:** Custom runtime annotations (`@NotBlank`, `@Range`, `@Command`) with reflection-based validation and command routing.
-- **Persistence:** Supports both JSON file storage (`FileRepository` with `ConcurrentHashMap`, `AtomicInteger`, and background auto-save) and JDBC (`JdbcRepository` with SQLite/H2).
+  - `occupancyToday()` — Daily occupancy ratio (`0.0–1.0`, rendered as a percentage in the CLI).
+  - `CVSexport(Path)` — UTF-8 atomic CSV export using a temp file and `ATOMIC_MOVE` (with `REPLACE_EXISTING` fallback).
+- **CLI & Custom Annotations:** Custom runtime annotations (`@NotBlank`, `@Range`, `@Command`) with reflection-based validation (`AnnotationValidator`) and command routing (`CommandDispatcher`).
+- **Pluggable Persistence:**
+  - `--storage file` (default): `FileRepository` (JSON with `ConcurrentHashMap`, `AtomicInteger`, atomic temp-file writes) plus background `AutoSaver` daemon and JVM shutdown hook.
+  - `--storage db`: `JdbcRepository` backed by embedded **H2** (`jdbc:h2:file:<dataDir>/hotel`) with synchronized manual transactions (`Database` / `TransactionRunner`).
 
 ---
 
@@ -26,61 +28,61 @@ A Java-based command-line hotel management application built with **Java 25** an
 
 ### Prerequisites
 - Java 25
-- Maven (or the included `./mvnw` wrapper)
+- Maven Wrapper (`./mvnw` or `.\mvnw.cmd`)
 
 ### Run Tests
 ```bash
 ./mvnw test
+```
 
+### Package Executable JAR
+```bash
 ./mvnw clean package
-java -jar target/hotel.jar
+```
 
+### Launch Options
+```bash
 java -jar target/hotel.jar --help
 java -jar target/hotel.jar --version
 java -jar target/hotel.jar --storage file --data-dir ./data
-java -jar target/hotel.jar --storage db
+java -jar target/hotel.jar --storage db --data-dir ./data
+```
+*(The `HOTEL_DATA_DIR` environment variable sets the default data directory when `--data-dir` is omitted.)*
 
-> room add --number 101 --type STANDARD --capacity 2 --rate 10000
-Room added (id=1, number=101, type=STANDARD)
-
-> room add --number 102 --type DELUXE --capacity 3 --rate 15000
-Room added (id=2, number=102, type=DELUXE)
-
-> guest add --name "Bejan" --email "bejan@gmail.com" --phone "538 000 00 00" --city "Eskişehir"
-Guest added (id=1, name=Bejan)
-
-> reserve --room 1 --guest 1 --in 2026-09-10 --out 2026-09-13 --guests 2
-Reservation created (id=1, totalPriceCents=30000, status=CONFIRMED)
-
-> checkin --id 1
-Reservation #1 checked in.
-
-> report revenue
-STANDARD: 30000
-
-> report top-guests
-1. Bejan (30000)
-
-> report occupancy
-Occupancy today: 0.50
-
-> report export --path report.csv
-CSV exported to report.csv
+### Sample Interactive Session
+```text
+hotel> room add 101 STANDARD 2 10000
+Added room #1 (101, STANDARD, cap=2, rate=$100.00, maintenance=false)
+hotel> room add 102 DELUXE 3 15000
+Added room #2 (102, DELUXE, cap=3, rate=$150.00, maintenance=false)
+hotel> guest add "Hiranur Ersoy" hira@estu.edu.tr 5551234567 "Eskisehir"
+Registered guest #1: Hiranur Ersoy (hira@estu.edu.tr, Eskisehir)
+hotel> reserve 1 1 2026-12-20 2026-12-23 2
+Reservation #1 CONFIRMED (guest=1, room=1, 2026-12-20 to 2026-12-23, total=$300.00)
+hotel> checkin 1
+Checked in reservation #1
+hotel> reservations
+hotel> report revenue
+hotel> report top-guests
+hotel> report occupancy
+hotel> report export report.csv
+hotel> exit
+```
 
 ---
 
 ## Data Structure Justifications
 
-- **`Map<Integer, T>` (`HashMap` / `ConcurrentHashMap`):** Used to store `rooms`, `guests`, and `reservations` keyed by entity ID for $O(1)$ average-time lookup during validation, booking, and reporting. `ConcurrentHashMap` ensures thread safety during background auto-save operations.
-- **`AtomicInteger`:** Provides lock-free, thread-safe ID generation and recovery across restarts.
-- **`EnumSet<ReservationStatus>`:** Offers a compact, fast, and readable way to define active/blocking statuses for delete-protection guards.
-- **`Predicate<Room>` & `Comparator<Room>`:** Enable flexible, composable dynamic search and sorting without duplicating query methods.
-- **Java Streams (`Collectors.groupingBy`, `sorted`, `limit`):** Used in `ReportServiceImpl` to express aggregation pipelines cleanly and declaratively for revenue, top guests, and occupancy calculations.
+- **`ConcurrentHashMap<Integer, T>`:** Stores entities keyed by ID in `FileRepository` and in-memory test repositories for `O(1)` average-time lookup and thread-safe background auto-save flushes.
+- **`AtomicInteger`:** Provides lock-free, monotonic ID generation that recovers `MAX(id)` from JSON or H2 across restarts.
+- **`EnumSet<ReservationStatus>`:** Compactly represents active/blocking reservation statuses (`CONFIRMED`, `CHECKED_IN`) for overlap and delete-protection guards.
+- **`Predicate<Room>` & `Comparator<Room>`:** Enable composable room filtering and sorting without duplicating query methods.
+- **Java Streams (`Collectors.groupingBy`, `sorted`, `limit`):** Express revenue aggregation, top-guest ranking, and occupancy calculation cleanly and declaratively in `ReportServiceImpl`.
 
 ---
 
 ## Team Contributions
 
-- **Member 1 — Mohamed Habib Mohamed (CLI, Annotations & Domain):** Maven setup, domain records (`Room`, `Guest`, `Reservation`) & enums, custom annotations (`@NotBlank`, `@Range`, `@Command`), `AnnotationValidator`, startup CLI parser, REPL loop, and CLI tests.
-- **Member 2 — Hiranur Ersoy (Storage, Concurrency & JDBC Bonus):** Generic `Repository<T, ID>` interface, custom exceptions (`BusinessRuleException`, `ValidationException`, `StorageException`), `FileRepository` with atomic writes & background auto-save, `JdbcRepository` with manual transactions, and storage/JDBC tests.
-- **Member 3 — Bejan İlon Gökçen (Business Logic, Streams & Docs):** `HotelService` & `ReportService` contracts, core booking/overlap/pricing rules, `checkIn`/`checkOut`/`cancel`, delete-protection guards, dynamic room filtering, 3 Stream reports & CSV export, `HotelServiceImplTest` & `ReportServiceImplTest`, and `README.md` documentation.
+- **Hiranur Ersoy (`feat/cli-annotations`, `feat/final-integration`) — CLI, Annotations, Domain & Final Integration:** Maven setup, domain records (`Room`, `Guest`, `Reservation`) & enums, custom annotations (`@NotBlank`, `@Range`, `@Command`), `AnnotationValidator`, `CliUsageException`, `CliOptions`, `CommandDispatcher`, `HotelCommands`, `ReplShell`, `Main` integration wiring, repository/service alignment & integration fixes, CLI/annotation/integration tests, and final `README.md` updates.
+- **Mohamed Habib Mohamed (`feat/storage-jdbc`) — Storage, Concurrency & H2 JDBC:** Generic `Repository<T, ID>` interface, custom exceptions (`BusinessRuleException`, `StorageException`, `ValidationException`), `FileRepository` with atomic temp-file writes, `AutoSaver` scheduled daemon + shutdown hook, `TransactionRunner` / `NoTransactionRunner`, embedded H2 `Database`, `JdbcRepository`, and `JdbcStorage`.
+- **Bejan İlon Gökçen (`feat/service-reports`) — Business Logic, Stream Reports & Service Tests:** `HotelService` & `ReportService` contracts, `HotelServiceImpl` booking/overlap/pricing/lifecycle rules, `ReportServiceImpl` Stream reports & CSV export, `HotelServiceImplTest`, `ReportServiceImplTest`, and initial `README.md`.
