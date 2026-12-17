@@ -215,7 +215,7 @@ public class HotelServiceImplTest {
     Guest guest = new Guest(1, "Bejan", "bejann@gmail.com", "538 000 00 00", "eskişehir");
     hotelService.addGuest(guest);
 
-    assertThrows(IllegalArgumentException.class, () -> {
+    assertThrows(BusinessRuleException.class, () -> {
         hotelService.createReservation(1, 1, LocalDate.of(2026, 9, 11), LocalDate.of(2026, 9, 17), 3);
     });
     }
@@ -232,10 +232,10 @@ public class HotelServiceImplTest {
 
     @Test
     void createReservationWithNonExistentGuest(){
-    Room room = new Room(1, "101", RoomType.STANDARD, 3, 10000, true);
+    Room room = new Room(1, "101", RoomType.STANDARD, 3, 10000, false);
     hotelService.addRoom(room);
     
-    assertThrows(IllegalArgumentException.class, () -> {
+    assertThrows(BusinessRuleException.class, () -> {
         hotelService.createReservation(1, 1, LocalDate.of(2026, 9, 11), LocalDate.of(2026, 9, 17), 3);
     });
     }

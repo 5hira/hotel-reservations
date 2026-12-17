@@ -58,8 +58,7 @@ public class HotelCommands {
                 long rateCents = Long.parseLong(args.get(4));
                 boolean maintenance = args.size() == 6 && Boolean.parseBoolean(args.get(5));
 
-                int nextId = hotelService.getAllRooms().stream().mapToInt(Room::id).max().orElse(0) + 1;
-                Room candidate = new Room(nextId, roomNumber, type, capacity, rateCents, maintenance);
+                Room candidate = new Room(0, roomNumber, type, capacity, rateCents, maintenance);
                 AnnotationValidator.validate(candidate);
                 Room created = hotelService.addRoom(candidate);
                 out.printf("Added room #%d (%s, %s, cap=%d, rate=%s, maintenance=%s)%n",
@@ -103,8 +102,7 @@ public class HotelCommands {
                 if (args.size() != 5) {
                     throw new ValidationException("Usage: guest add \"<fullName>\" <email> <phone> \"<city>\"");
                 }
-                int nextId = hotelService.getAllGuests().stream().mapToInt(Guest::id).max().orElse(0) + 1;
-                Guest candidate = new Guest(nextId, args.get(1), args.get(2), args.get(3), args.get(4));
+                Guest candidate = new Guest(0, args.get(1), args.get(2), args.get(3), args.get(4));
                 AnnotationValidator.validate(candidate);
                 Guest created = hotelService.addGuest(candidate);
                 out.printf("Registered guest #%d: %s (%s, %s)%n",
@@ -250,7 +248,7 @@ public class HotelCommands {
                     out.printf("  %d. #%d %s (%s)%n", i + 1, g.id(), g.fullName(), g.email());
                 }
             }
-            case "occupancy" -> out.printf(Locale.US, "Today's Occupancy Rate: %.1f%%%n", reportService.occupancyToday());
+            case "occupancy" -> out.printf(Locale.US, "Today's Occupancy Rate: %.1f%%%n", reportService.occupancyToday() * 100.0);
             case "export" -> {
                 if (args.size() != 2) {
                     throw new ValidationException("Usage: report export <targetPath.csv>");
