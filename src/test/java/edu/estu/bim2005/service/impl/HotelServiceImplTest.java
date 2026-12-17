@@ -220,4 +220,35 @@ public class HotelServiceImplTest {
     });
     }
 
+    @Test
+    void createReservationWithNonExistentRoom(){
+    Guest guest = new Guest(1, "Bejan", "bejann@gmail.com", "538 000 00 00", "eskişehir");
+    hotelService.addGuest(guest);
+
+    assertThrows(BusinessRuleException.class, () -> {
+        hotelService.createReservation(1,1 , LocalDate.of(2026, 9, 11), LocalDate.of(2026, 9, 17), 3);
+    });
+    }
+
+    @Test
+    void createReservationWithNonExistentGuest(){
+    Room room = new Room(1, "101", RoomType.STANDARD, 3, 10000, true);
+    hotelService.addRoom(room);
+    
+    assertThrows(IllegalArgumentException.class, () -> {
+        hotelService.createReservation(1, 1, LocalDate.of(2026, 9, 11), LocalDate.of(2026, 9, 17), 3);
+    });
+    }
+
+    @Test
+    void findNonExistentRoomById(){
+    Optional<Room> found = hotelService.findRoomById(999);
+    assertTrue(found.isEmpty());
+    }
+
+    @Test
+    void findNonExistentGuestById(){
+    Optional<Guest> found = hotelService.findGuestById(999);
+    assertTrue(found.isEmpty());
+    }
 }
